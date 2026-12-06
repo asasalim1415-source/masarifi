@@ -1,4 +1,5 @@
 /* مصاريفي — كل البيانات محفوظة على الجهاز فقط */
+const APP_VERSION = '1.0.0';
 (() => {
 const KEY = 'masarif.v1';
 const $ = s => document.querySelector(s);
@@ -566,6 +567,7 @@ function vSettings() {
   h += `<section><div class="card">${ui.confirmWipe
     ? `<div>سيُحذف كل شيء من هذا الجهاز ولا يمكن التراجع. هل أنت متأكد؟</div><div class="btns"><button class="btn danger" data-act="wipe">نعم، احذف كل البيانات</button><button class="btn sec" data-act="nowipe">إلغاء</button></div>`
     : `<button class="btn danger" data-act="askwipe">حذف كل البيانات</button>`}</div></section>`;
+  h += `<div class="ver">مصاريفي · الإصدار <span class="num">V${APP_VERSION}</span></div>`;
   return h;
 }
 
