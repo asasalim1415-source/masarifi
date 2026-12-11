@@ -293,6 +293,18 @@ nav.tabs button.add { color: var(--tint); }
 section > *, .card > * { min-width: 0; }
 input[type=file] { width: 100%; max-width: 100%; font-size: 15px; color: var(--label2); }
 input[type=file]::file-selector-button { border: 0; border-radius: 99px; background: var(--tint-fill); color: var(--tint); font: inherit; font-weight: 600; padding: 6px 14px; margin-inline-end: 10px; cursor: pointer; }
+
+/* ---- V2.1: modes & trips ---- */
+.seg.modes { margin: 4px 0 14px; }
+.seg.modes button { min-height: 34px; font-size: 14px; }
+.tripnow { width: 100%; border: 0; text-align: start; color: var(--wallet-ink); background: linear-gradient(160deg, var(--wallet-a), var(--wallet-b)); border-radius: 16px; padding: 16px; display: grid; gap: 4px; box-shadow: 0 8px 24px -12px rgba(0, 51, 107, .5); }
+.tripnow .lbl { font-size: 13px; opacity: .92; }
+.tripnow .tn-name { font-size: 22px; font-weight: 700; letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tripnow .tn-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 13px; flex-wrap: wrap; }
+.tripnow .tn-row > span:first-child { opacity: .92; }
+.tripnow .tn-total { font-family: var(--f-num); font-weight: 600; font-size: 20px; white-space: nowrap; }
+button.row { width: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: start; }
+.iconbtn.back { padding-inline: 0; margin-bottom: 2px; color: var(--tint); background: none; }
 </style>
 </head><body>
 <div class="navbar" id="navbar" dir="rtl" aria-hidden="true"><div class="in" id="navTitle"></div></div>
