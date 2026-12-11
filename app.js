@@ -1,5 +1,5 @@
 /* مصاريفي — كل البيانات محفوظة على الجهاز فقط */
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '2.0.0';
 (() => {
 const KEY = 'masarif.v1';
 const $ = s => document.querySelector(s);
@@ -259,7 +259,7 @@ const ICON = {
 
 /* ---------- rows ---------- */
 function dotFor(t) {
-  if (isMove(t)) return `<span class="dot" style="background:var(--muted)">⇄</span>`;
+  if (isMove(t)) return `<span class="dot" style="background:var(--label2)">⇄</span>`;
   if (t.type === 'income') {
     const s = src(t.sourceId);
     return s ? `<span class="dot" style="background:var(--income)">${esc(s.name[0])}</span>` : `<span class="dot empty">؟</span>`;
@@ -309,7 +309,7 @@ function vHome() {
   if (up.length) {
     h += `<section><div class="sec-head"><h2>مدفوعات قادمة</h2><span class="sub">هذا الشهر · <span class="num">${fmt(upSum)}</span></span></div><div class="list">
       ${up.map(f => { const c = cat(f.categoryId); const late = f.day < new Date().getDate();
-        return `<div class="row"><span class="dot" style="background:${c ? esc(c.color) : 'var(--muted)'}">${esc((f.name || '؟')[0])}</span>
+        return `<div class="row"><span class="dot" style="background:${c ? esc(c.color) : 'var(--label2)'}">${esc((f.name || '؟')[0])}</span>
         <span style="min-width:0"><div class="t">${esc(f.name)}</div><div class="m">${late ? '<span class="late">متأخرة · </span>' : ''}يوم <span class="num">${f.day}</span>${c ? ' · ' + esc(c.name) : ''}</div></span>
         <span class="amt"><span class="num">${fmt(f.amount)}</span><div><button class="iconbtn small" data-act="fixedpaid" data-id="${f.id}">دُفعت</button></div></span></div>`; }).join('')}
     </div></section>`;
@@ -456,7 +456,7 @@ function vHistory() {
 function donut(parts, total) {
   const R = 58, C = 2 * Math.PI * R; let off = 0;
   let s = `<svg viewBox="0 0 150 150" width="150" height="150" role="img" aria-label="توزيع المصروف"><g transform="rotate(-90 75 75)">
-    <circle cx="75" cy="75" r="${R}" fill="none" stroke="var(--sunk)" stroke-width="18"/>`;
+    <circle cx="75" cy="75" r="${R}" fill="none" stroke="var(--fill2)" stroke-width="18"/>`;
   for (const p of parts) {
     const len = total ? (p.v / total) * C : 0;
     s += `<circle cx="75" cy="75" r="${R}" fill="none" stroke="${esc(p.color)}" stroke-width="18" stroke-dasharray="${Math.max(len - 1.5, 0.01)} ${C}" stroke-dashoffset="${-off}"/>`;
@@ -481,7 +481,7 @@ function bars(k) {
     const hi = (d.inc / max) * plotH, he = (d.exp / max) * plotH;
     s += `<rect class="b-in" x="${x - bw - 1}" y="${T + plotH - hi}" width="${bw}" height="${hi}" rx="2"><title>دخل ${fmt(d.inc)}</title></rect>`;
     s += `<rect class="b-ex" x="${x + 1}" y="${T + plotH - he}" width="${bw}" height="${he}" rx="2"><title>مصروف ${fmt(d.exp)}</title></rect>`;
-    s += `<text x="${x}" y="${H - 7}" text-anchor="middle" style="${d.m === k ? 'fill:var(--ink);font-weight:600' : ''}">${esc(mShortName(d.m))}</text>`;
+    s += `<text x="${x}" y="${H - 7}" text-anchor="middle" style="${d.m === k ? 'fill:var(--label);font-weight:600' : ''}">${esc(mShortName(d.m))}</text>`;
   });
   return s + `</svg>`;
 }
@@ -580,7 +580,14 @@ function render() {
   $('#tabs').innerHTML = `<div class="in">${tab('home', 'الرئيسية', ICON.home)}${tab('history', 'السجل', ICON.list)}
     <button class="add ${ui.view === 'add' ? 'on' : ''}" data-act="go" data-v="add" aria-label="إضافة"><span class="plus">${ICON.plus}</span><span>إضافة</span></button>
     ${tab('reports', 'التقرير', ICON.chart)}${tab('settings', 'الإعدادات', ICON.gear)}</div>`;
+  syncNavbar();
 }
+function syncNavbar() {
+  const h = document.querySelector('header.top h1'), t = document.getElementById('navTitle');
+  if (t) t.textContent = h ? h.textContent : '';
+  document.body.classList.toggle('scrolled', !!h && h.getBoundingClientRect().bottom < 44 + (parseFloat(getComputedStyle(document.documentElement).paddingTop) || 0));
+}
+window.addEventListener('scroll', syncNavbar, { passive: true });
 function go(v) { ui.view = v; ui.confirmWipe = false; render(); window.scrollTo(0, 0); }
 
 /* ---------- sheets ---------- */
@@ -615,7 +622,7 @@ function editSheet(id) {
     <div class="grid2"><label class="f">${t.type === 'income' ? 'مصدر الدخل' : 'البند'}<select id="eCat"><option value="">— غير مصنف —</option>${opts}</select></label>
     ${t.type === 'expense' ? `<label class="f">التفصيل<select id="eSub">${subOptions(c, t.sub)}</select></label>` : ''}</div>
     <label class="f">ملاحظة<input id="eNote" type="text" value="${esc(t.note)}"></label>
-    <label class="f" style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input id="eIgn" type="checkbox" ${t.ignored ? 'checked' : ''}> لا تحسبها في التقرير (مثل التحويل بين حساباتي)</label>
+    <label class="f" style="display:flex;gap:8px;align-items:center;color:var(--label)"><input id="eIgn" type="checkbox" ${t.ignored ? 'checked' : ''}> لا تحسبها في التقرير (مثل التحويل بين حساباتي)</label>
     ${t.raw ? `<details><summary class="sub">نص الرسالة الأصلية</summary><pre class="raw" dir="auto">${esc(t.raw)}</pre></details>` : ''}
     <div class="btns"><button class="btn" data-act="esave" data-id="${t.id}">حفظ</button><button class="btn sec" data-act="close">إلغاء</button><span style="flex:1"></span><button class="btn danger" data-act="edel" data-id="${t.id}">حذف</button></div>`);
 }
