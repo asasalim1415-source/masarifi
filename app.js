@@ -1,5 +1,5 @@
 /* مصاريفي — كل البيانات محفوظة على الجهاز فقط */
-const APP_VERSION = '2.0.0';
+const APP_VERSION = '2.1.0';
 (() => {
 const KEY = 'masarif.v1';
 const $ = s => document.querySelector(s);
@@ -28,12 +28,30 @@ const DEFAULT_CATS = [
   ['health', 'صحة', 4, 'صيدلية,مستشفى وعيادة,نادي رياضي'],
   ['fun', 'ترفيه', 8, 'سينما,ألعاب,طلعات'],
   ['subs', 'اشتراكات', 13, 'تطبيقات,بث'],
-  ['travel', 'سفر', 15, 'طيران,فنادق,مواصلات'],
   ['family', 'عائلة', 5, ''],
   ['gifts', 'هدايا ومناسبات', 14, ''],
   ['charity', 'صدقات وزكاة', 11, ''],
   ['other', 'أخرى', 9, '']
 ];
+// Categories used inside trips (travel and work trips share them)
+const TRIP_CATS = [
+  ['t_flight', 'طيران', 2, ''],
+  ['t_hotel', 'سكن', 7, ''],
+  ['t_transport', 'مواصلات', 6, ''],
+  ['t_food', 'أكل ومطاعم', 0, ''],
+  ['t_shop', 'تسوق وهدايا', 1, ''],
+  ['t_fun', 'أنشطة وترفيه', 10, ''],
+  ['t_comm', 'اتصالات وإنترنت', 13, ''],
+  ['t_fees', 'تأشيرات ورسوم', 14, ''],
+  ['t_other', 'أخرى', 9, '']
+];
+const TRIP_KEYWORDS = {
+  t_flight: /SAUDIA|السعودية للطيران|FLYNAS|ناس|FLYADEAL|اديل|AIRLINE|AIRWAYS|EMIRATES|QATAR AIR|ETIHAD|طيران/i,
+  t_hotel: /HOTEL|فندق|BOOKING|AGODA|AIRBNB|HILTON|MARRIOTT|ACCOR|IHG|ROTANA|روتانا|INN\b|RESORT/i,
+  t_transport: /UBER|CAREEM|كريم|BOLT|بولت|TAXI|تاكسي|METRO|مترو|TRAIN|قطار|RENT A CAR|HERTZ|BUDGET|SIXT|PARKING|FUEL|وقود/i,
+  t_comm: /ESIM|AIRALO|ROAMING|تجوال|VODAFONE|TURKCELL|DU\b|ETISALAT/i,
+  t_fees: /VISA FEE|تأشير|EVISA|VFS|TAX FREE|DUTY/i
+};
 const DEFAULT_ACCOUNTS = [
   { id: 'rajhi', name: 'الراجحي', opening: null, asOf: null },
   { id: 'barq', name: 'برق', opening: null, asOf: null },
@@ -68,8 +86,9 @@ const KEYWORDS = {
 
 function defaults() {
   return {
-    v: 3, demo: false, txns: [], rules: {}, srcRules: {}, hideBal: false,
-    categories: DEFAULT_CATS.map(([id, name, ci, subs]) => ({ id, name, color: COLORS[ci], budget: 0, subs: subs ? subs.split(',') : [] })),
+    v: 4, demo: false, txns: [], rules: {}, srcRules: {}, tripRules: {}, trips: [], hideBal: false,
+    categories: DEFAULT_CATS.map(([id, name, ci, subs]) => ({ id, name, color: COLORS[ci], budget: 0, subs: subs ? subs.split(',') : [] }))
+      .concat(TRIP_CATS.map(([id, name, ci]) => ({ id, name, color: COLORS[ci], budget: 0, subs: [], scope: 'trip' }))),
     accounts: DEFAULT_ACCOUNTS.map(a => ({ ...a })),
     sources: [{ id: 'salary', name: 'راتب' }, { id: 'other-in', name: 'دخل آخر' }],
     senders: DEFAULT_SENDERS.map(x => ({ ...x })),
@@ -122,6 +141,12 @@ function demoData() {
   }
   const cash = toTxn({ type: 'expense', amount: 18, currency: 'SAR', sar: 18, merchant: 'بقالة الحي', kind: 'مصروف يدوي', date: ago(1, 21, 30).toISOString(), bank: 'cash', raw: '', hash: 'demo-cash' });
   cash.categoryId = 'snacks'; cash.sub = 'بطاطسات'; d.txns.push(cash);
+  const dk = x => x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0');
+  d.trips.push({ id: 'demo-trip', name: 'دبي', kind: 'travel', start: dk(ago(22)), end: dk(ago(19)) });
+  for (const [m, amt, days, c] of [['ROVE DOWNTOWN HOTEL', 1450, 22, 't_hotel'], ['CAREEM RIDE', 62, 21, null], ['AL MALLAH RESTAURANT', 180, 20, 't_food']]) {
+    const x = toTxn({ type: 'expense', amount: amt, currency: 'SAR', sar: amt, merchant: m, kind: 'شراء', date: ago(days, 19, 0).toISOString(), bank: 'rajhi', raw: '', hash: 'demo-' + m });
+    x.tripId = 'demo-trip'; x.categoryId = c; d.txns.push(x);
+  }
   const asOf = ago(12, 0, 0).toISOString();
   d.accounts.find(a => a.id === 'rajhi').opening = 8400; d.accounts.find(a => a.id === 'barq').opening = 450; d.accounts.find(a => a.id === 'cash').opening = 120;
   d.accounts.forEach(a => a.asOf = asOf);
@@ -132,7 +157,7 @@ function toTxn(p) {
   return {
     id: uid(), type: atm ? 'atm' : p.type, amount: p.amount, currency: p.currency, sar: p.sar, estimated: !!p.estimated,
     merchant: p.merchant || '', kind: p.kind, card: p.card || '', balance: p.balance ?? null, date: p.date, bank: p.bank || 'rajhi',
-    to: atm ? 'cash' : null, categoryId: null, sub: null, sourceId: null, ignored: false, note: '', raw: p.raw || '', hash: p.hash, createdAt: new Date().toISOString(),
+    to: atm ? 'cash' : null, categoryId: null, sub: null, sourceId: null, tripId: null, ignored: false, note: '', raw: p.raw || '', hash: p.hash, createdAt: new Date().toISOString(),
     transferLike: !atm && !!p.transferLike, bankUnknown: !p.bank
   };
 }
@@ -171,7 +196,26 @@ function migrate(d) {
   if (!Array.isArray(d.fixed)) d.fixed = [];
   if (d.lastBackup === undefined) d.lastBackup = null;
   if (d.pin === undefined) d.pin = null;
-  d.v = 3;
+  // v4: modes (normal / travel / work trips)
+  if (!Array.isArray(d.trips)) d.trips = [];
+  if (!d.tripRules) d.tripRules = {};
+  for (const [id, name, ci] of TRIP_CATS) if (!d.categories.find(c => c.id === id)) d.categories.push({ id, name, color: COLORS[ci], budget: 0, subs: [], scope: 'trip' });
+  const oldTravel = d.categories.find(c => c.id === 'travel' && !c.scope);
+  if (oldTravel) {
+    const subMap = { 'طيران': 't_flight', 'فنادق': 't_hotel', 'مواصلات': 't_transport' };
+    const moved = d.txns.filter(t => t.categoryId === 'travel');
+    if (moved.length) {
+      const dk = x => { const z = new Date(x); return z.getFullYear() + '-' + String(z.getMonth() + 1).padStart(2, '0') + '-' + String(z.getDate()).padStart(2, '0'); };
+      const ds = moved.map(t => dk(t.date)).sort();
+      if (!d.trips.find(x => x.id === 'legacy-travel')) d.trips.push({ id: 'legacy-travel', name: 'سفر سابق', kind: 'travel', start: ds[0], end: ds[ds.length - 1], manual: true });
+      for (const t of moved) { t.tripId = 'legacy-travel'; t.categoryId = subMap[t.sub] || 't_other'; t.sub = null; }
+    }
+    for (const k in d.rules) { const r = typeof d.rules[k] === 'string' ? { c: d.rules[k], s: null } : d.rules[k]; if (r && r.c === 'travel') { d.tripRules[k] = { c: subMap[r.s] || 't_other', s: null }; delete d.rules[k]; } }
+    for (const f of d.fixed || []) if (f.categoryId === 'travel') f.categoryId = null;
+    d.categories = d.categories.filter(c => c !== oldTravel);
+  }
+  for (const t of d.txns) if (t.tripId === undefined) t.tripId = null;
+  d.v = 4;
   return d;
 }
 
@@ -182,6 +226,16 @@ const ui = { view: 'home', month: mKey(new Date()), addTab: 'sms', parsed: [], b
 
 /* ---------- helpers ---------- */
 const cat = id => S.categories.find(c => c.id === id);
+const normalCats = () => S.categories.filter(c => !c.scope);
+const tripCats = () => S.categories.filter(c => c.scope === 'trip');
+const catsFor = t => (t && t.tripId ? tripCats() : normalCats());
+const trip = id => (S.trips || []).find(x => x.id === id);
+const KIND = { travel: 'سفر', work: 'رحلة عمل' };
+const dayKey = x => { const z = new Date(x); return z.getFullYear() + '-' + String(z.getMonth() + 1).padStart(2, '0') + '-' + String(z.getDate()).padStart(2, '0'); };
+const inTrip = (tr, x) => { const k = dayKey(x); return k >= tr.start && (!tr.end || k <= tr.end); };
+function tripFor(x) { return (S.trips || []).find(tr => !tr.manual && inTrip(tr, x)) || null; }
+const tripTotal = tr => S.txns.filter(t => t.tripId === tr.id && t.type === 'expense' && !t.ignored).reduce((a, t) => a + t.sar, 0);
+const dRange = tr => { const f = k => new Intl.DateTimeFormat(LOC, { day: 'numeric', month: 'short' }).format(new Date(k + 'T12:00')); return tr.end ? `${f(tr.start)} – ${f(tr.end)}` : `من ${f(tr.start)}`; };
 const src = id => S.sources.find(s => s.id === id);
 const acct = id => S.accounts.find(a => a.id === id);
 const bankName = id => (acct(id) || S.senders.find(s => s.id === id) || {}).name || '';
@@ -219,13 +273,18 @@ const acctOptions = sel => S.accounts.map(a => `<option value="${a.id}" ${a.id =
 const pendingExp = () => S.txns.filter(t => t.type === 'expense' && !t.categoryId && !t.ignored).sort(byDate);
 const pendingInc = () => S.txns.filter(t => t.type === 'income' && !t.sourceId && !t.ignored).sort(byDate);
 const byDate = (a, b) => new Date(b.date) - new Date(a.date);
-function ruleOf(k) { const r = S.rules[k]; if (!r) return null; return typeof r === 'string' ? { c: r, s: null } : r; }
+function ruleOf(k, scope) { const r = (scope === 'trip' ? S.tripRules : S.rules)[k]; if (!r) return null; return typeof r === 'string' ? { c: r, s: null } : r; }
 // Suggestions only: the app never assigns a category or source by itself.
 function suggestCategory(t) {
-  const k = Parser.merchantKey(t.merchant);
-  const r = k && ruleOf(k);
-  if (r && cat(r.c)) return { c: r.c, s: r.s && cat(r.c).subs.includes(r.s) ? r.s : null, prev: true };
-  for (const id of ['sweets', 'subs', 'bills', 'health', 'travel', 'fun', 'home', 'food', 'clothes', 'car', 'study'])
+  const k = Parser.merchantKey(t.merchant), scope = t.tripId ? 'trip' : 'normal';
+  const r = k && ruleOf(k, scope);
+  if (r && cat(r.c) && (cat(r.c).scope === 'trip') === (scope === 'trip')) return { c: r.c, s: r.s && cat(r.c).subs.includes(r.s) ? r.s : null, prev: true };
+  if (scope === 'trip') {
+    for (const id in TRIP_KEYWORDS) if (cat(id) && TRIP_KEYWORDS[id].test(t.merchant || '')) return { c: id, s: null, prev: false };
+    if (cat('t_food') && KEYWORDS.food.test(t.merchant || '')) return { c: 't_food', s: null, prev: false };
+    return null;
+  }
+  for (const id of ['sweets', 'subs', 'bills', 'health', 'fun', 'home', 'food', 'clothes', 'car', 'study'])
     if (KEYWORDS[id] && cat(id) && KEYWORDS[id].test(t.merchant || '')) return { c: id, s: null, prev: false };
   return null;
 }
@@ -238,7 +297,7 @@ function monthTotals(k) {
   let inc = 0, exp = 0;
   for (const t of S.txns) {
     if (!counted(t) || mKey(t.date) !== k) continue;
-    if (t.type === 'income') inc += t.sar; else exp += t.sar;
+    if (t.type === 'income') inc += t.sar; else if (!t.tripId) exp += t.sar;
   }
   return { inc, exp };
 }
@@ -269,7 +328,8 @@ function dotFor(t) {
 }
 function rowHtml(t) {
   const lbl = isMove(t) ? `${bankName(t.bank)} ← ${bankName(t.to)}` : t.type === 'income' ? (src(t.sourceId) || {}).name : catLabel(t);
-  const meta = isMove(t) ? [lbl, dTime(t.date)].join(' · ') : [lbl || (t.ignored ? 'مستبعد' : 'غير مصنف'), t.kind, bankName(t.bank), dTime(t.date)].filter(Boolean).join(' · ');
+  const tr = t.tripId && trip(t.tripId);
+  const meta = isMove(t) ? [lbl, dTime(t.date)].join(' · ') : [tr ? '✈︎ ' + tr.name : '', lbl || (t.ignored ? 'مستبعد' : 'غير مصنف'), t.kind, bankName(t.bank), dTime(t.date)].filter(Boolean).join(' · ');
   const sign = t.type === 'income' ? '+' : isMove(t) ? '' : '−';
   return `<button class="row" data-act="edit" data-id="${t.id}">${dotFor(t)}
     <span style="min-width:0"><div class="t">${esc(title(t))}</div><div class="m">${esc(meta)}</div></span>
@@ -286,14 +346,20 @@ function grouped(list) {
 }
 
 /* ---------- views ---------- */
+function modeSeg() {
+  const b = (m, l) => `<button class="${ui.mode === m ? 'on' : ''}" data-act="mode" data-m="${m}" role="tab" aria-selected="${ui.mode === m}">${l}</button>`;
+  return `<div class="seg modes" role="tablist" aria-label="الوضع">${b('normal', 'عادي')}${b('travel', 'سفر')}${b('work', 'رحلات العمل')}</div>`;
+}
 function vHome() {
+  if (!ui.mode) { const at = tripFor(new Date()); ui.mode = at ? at.kind : 'normal'; }
   const k = mKey(new Date());
   const { inc, exp } = monthTotals(k);
-  const pe = pendingExp(), pi = pendingInc();
-  const recent = S.txns.filter(t => counted(t) || isMove(t)).sort(byDate).slice(0, 8);
+  const pe = pendingExp().filter(t => !t.tripId), pi = pendingInc();
+  const recent = S.txns.filter(t => (counted(t) || isMove(t)) && !t.tripId).sort(byDate).slice(0, 8);
   let h = `<header class="top"><div><h1>مصاريفي</h1><div class="sub">${esc(mName(k))}</div></div>
     <label class="btn small" for="homeFile">تحديث من الرسائل</label><input id="homeFile" type="file" accept=".txt,text/plain" hidden></header>`;
   if (S.demo) h += `<div class="banner"><span>هذه بيانات تجريبية لتجربة التطبيق.</span><button class="btn small" data-act="clear-demo">امسحها وابدأ</button></div>`;
+  h += modeSeg();
   const bals = S.accounts.map(a => ({ a, b: balanceOf(a) }));
   const set = bals.filter(x => x.b !== null);
   const up = upcomingFixed(), upSum = up.reduce((x, f) => x + (+f.amount || 0), 0);
@@ -306,6 +372,7 @@ function vHome() {
   </div></section>`;
   if (!S.demo && S.txns.length && daysSince(S.lastBackup) > 7 && daysSince(S.backupSnooze) > 2)
     h += `<section><div class="banner"><span>${S.lastBackup ? `آخر نسخة احتياطية قبل ${Math.floor(daysSince(S.lastBackup))} يوماً.` : 'لم تحفظ نسخة احتياطية بعد.'} بياناتك على هذا الجوال فقط.</span><span class="btns"><button class="btn small" data-act="backup">احفظ نسخة</button><button class="btn small sec" data-act="snoozebackup">لاحقاً</button></span></div></section>`;
+  if (ui.mode !== 'normal') return h + vTripsHome(pi);
   if (up.length) {
     h += `<section><div class="sec-head"><h2>مدفوعات قادمة</h2><span class="sub">هذا الشهر · <span class="num">${fmt(upSum)}</span></span></div><div class="list">
       ${up.map(f => { const c = cat(f.categoryId); const late = f.day < new Date().getDate();
@@ -331,8 +398,75 @@ function vHome() {
     <div class="list">${recent.length ? recent.map(rowHtml).join('') : '<div class="empty-state">لا توجد عمليات بعد.</div>'}</div></section>`;
   return h;
 }
+function vTripsHome(pi) {
+  const kind = ui.mode, trips = (S.trips || []).filter(tr => tr.kind === kind).sort((a, b) => b.start.localeCompare(a.start));
+  const at = tripFor(new Date()); const active = at && at.kind === kind ? at : null;
+  const pe = pendingExp().filter(t => t.tripId && (trip(t.tripId) || {}).kind === kind);
+  let h = '';
+  if (active) {
+    const days = Math.max(1, Math.round((new Date(dayKey(new Date()) + 'T12:00') - new Date(active.start + 'T12:00')) / 864e5) + 1);
+    const total = tripTotal(active);
+    h += `<section><button class="tripnow" data-act="opentrip" data-id="${active.id}">
+      <span class="lbl">${kind === 'work' ? 'رحلة العمل الحالية' : 'رحلتك الحالية'}</span>
+      <span class="tn-name">${esc(active.name)}</span>
+      <span class="tn-row"><span>${esc(dRange(active))} · اليوم <span class="num">${days}</span></span><span class="tn-total">${money(total)}</span></span></button></section>`;
+  }
+  if (pi.length) {
+    h += `<section><div class="sec-head"><h2>دخل جديد <span class="count num">${pi.length}</span></h2></div>`;
+    for (const t of pi) h += incomeCard(t);
+    h += `</section>`;
+  }
+  if (pe.length) {
+    h += `<section><div class="sec-head"><h2>مدفوعات ${kind === 'work' ? 'رحلات العمل' : 'السفر'} <span class="count num">${pe.length}</span></h2><span class="sub">اختر البند</span></div>`;
+    for (const t of pe) h += expenseCard(t);
+    h += `</section>`;
+  }
+  h += `<section><div class="sec-head"><h2>${kind === 'work' ? 'رحلات العمل' : 'رحلاتك'}</h2><button class="iconbtn" data-act="tripform" data-k="${kind}">+ رحلة جديدة</button></div>`;
+  if (!trips.length) h += `<div class="list"><div class="empty-state">أضف ${kind === 'work' ? 'رحلة عمل' : 'رحلة'} باسمها وتواريخها، فتُسجَّل فيها كل مصاريف تلك الأيام تلقائياً، ولها تقرير خاص.</div></div>`;
+  else h += `<div class="list">${trips.map(tr => { const n = S.txns.filter(t => t.tripId === tr.id && t.type === 'expense').length;
+    return `<button class="row" data-act="opentrip" data-id="${tr.id}"><span class="dot" style="background:var(--tint)">${esc((tr.name || '؟')[0])}</span>
+      <span style="min-width:0"><div class="t">${esc(tr.name)}${tr === active ? ' <span class="tag new">الآن</span>' : ''}</div><div class="m">${esc(dRange(tr))} · ${n} عملية</div></span>
+      <span class="amt"><span class="num">${fmt(tripTotal(tr))}</span></span></button>`; }).join('')}</div>`;
+  h += `</section>`;
+  return h;
+}
+function vTrip() {
+  const tr = trip(ui.tripId);
+  if (!tr) { ui.view = 'home'; return vHome(); }
+  const tx = S.txns.filter(t => t.tripId === tr.id).sort(byDate);
+  const ex = tx.filter(t => t.type === 'expense' && !t.ignored);
+  const total = ex.reduce((a, t) => a + t.sar, 0);
+  const lastDay = tr.end && tr.end < dayKey(new Date()) ? tr.end : dayKey(new Date());
+  const days = Math.max(1, Math.round((new Date(lastDay + 'T12:00') - new Date(tr.start + 'T12:00')) / 864e5) + 1);
+  const pend = ex.filter(t => !t.categoryId).length;
+  const parts = tripCats().map(c => ({ name: c.name, color: c.color, v: ex.filter(t => t.categoryId === c.id).reduce((a, t) => a + t.sar, 0) })).filter(c => c.v > 0).sort((a, b) => b.v - a.v);
+  const catSum = parts.reduce((a, c) => a + c.v, 0);
+  let h = `<header class="top"><div><button class="iconbtn back" data-act="mode" data-m="${tr.kind}">‹ ${tr.kind === 'work' ? 'رحلات العمل' : 'السفر'}</button><h1>${esc(tr.name)}</h1><div class="sub">${esc(KIND[tr.kind])} · ${esc(dRange(tr))}</div></div>
+    <button class="btn small sec" data-act="tripform" data-id="${tr.id}">تعديل</button></header>`;
+  h += `<section><div class="ledger">
+    <div><span class="lbl">إجمالي الرحلة</span><span class="val exp">${money(total)}</span></div>
+    <div><span class="lbl">عدد العمليات</span><span class="val"><span class="num">${ex.length}</span></span></div>
+    <div><span class="lbl">متوسط اليوم</span><span class="val">${money(total / days)}</span></div></div></section>`;
+  if (pend) h += `<section><div class="banner"><span>${pend} عملية في هذه الرحلة بانتظار البند.</span><button class="btn small" data-act="mode" data-m="${tr.kind}">صنّفها</button></div></section>`;
+  h += `<section><h2>حسب البند</h2><div class="card">${parts.length ? `<div class="donut-wrap">${donut(parts, catSum)}<div class="legend">${parts.map(c => `<div class="lg"><i style="background:${esc(c.color)}"></i><span>${esc(c.name)} <span class="sub num">${catSum ? Math.round(c.v / catSum * 100) : 0}%</span></span><span class="num">${fmt(c.v)}</span></div>`).join('')}</div></div>` : '<div class="empty-state">لا مصاريف مصنفة في هذه الرحلة بعد.</div>'}</div></section>`;
+  h += `<section><h2>العمليات</h2><div class="list">${tx.length ? grouped(tx) : '<div class="empty-state">لا عمليات في هذه الرحلة بعد.</div>'}</div></section>`;
+  if (tr.manual) h += `<div class="hint" style="margin-top:12px">هذه الرحلة نُقلت من بند «سفر» القديم، فلا تُضاف لها العمليات تلقائياً حسب التاريخ. انقل أي عملية لرحلة أخرى من شاشة تعديلها.</div>`;
+  return h;
+}
+function tripSheet(id, kind) {
+  const tr = id ? trip(id) : null;
+  const k = tr ? tr.kind : (kind || 'travel');
+  sheet(`<h2>${tr ? 'تعديل الرحلة' : (k === 'work' ? 'رحلة عمل جديدة' : 'رحلة جديدة')}</h2>
+    <label class="f">اسم الرحلة<input id="trName" type="text" value="${esc(tr ? tr.name : '')}" placeholder="${k === 'work' ? 'مثال: مؤتمر الرياض' : 'مثال: دبي ديسمبر'}"></label>
+    <label class="f">النوع<select id="trKind"><option value="travel" ${k === 'travel' ? 'selected' : ''}>سفر</option><option value="work" ${k === 'work' ? 'selected' : ''}>رحلة عمل</option></select></label>
+    <div class="grid2"><label class="f">من<input id="trStart" type="date" value="${tr ? tr.start : dayKey(new Date())}"></label>
+    <label class="f">إلى<input id="trEnd" type="date" value="${tr && tr.end ? tr.end : ''}"></label></div>
+    <div class="hint">${tr && tr.manual ? 'التواريخ للعرض فقط في هذه الرحلة.' : 'كل مصروف خلال هذه الأيام يُسجَّل في الرحلة تلقائياً. اترك «إلى» فارغاً إذا ما زلت في الرحلة.'}</div>
+    <div class="btns"><button class="btn" data-act="tripsave" data-id="${id || ''}">حفظ</button><button class="btn sec" data-act="close">إلغاء</button><span style="flex:1"></span>
+    ${tr ? `<button class="btn danger" data-act="tripdel" data-id="${tr.id}">حذف الرحلة</button>` : ''}</div>`, sc => { const el = sc.querySelector('#trName'); if (el && !tr) el.focus(); });
+}
 function cardHead(t) {
-  const meta = [t.kind, t.bankUnknown ? '' : bankName(t.bank), dShort(t.date) + ' ' + dTime(t.date), t.card ? '•' + t.card : ''].filter(Boolean).join(' · ');
+  const meta = [t.tripId && trip(t.tripId) ? '✈︎ ' + trip(t.tripId).name : '', t.kind, t.bankUnknown ? '' : bankName(t.bank), dShort(t.date) + ' ' + dTime(t.date), t.card ? '•' + t.card : ''].filter(Boolean).join(' · ');
   const pickAcct = t.bankUnknown ? `<label class="acct-pick">أي حساب؟ <select class="tacct" data-id="${t.id}"><option value="">اختر</option>${acctOptions('')}</select></label>` : '';
   return `<div class="hd"><div><div style="font-weight:600">${esc(title(t))}</div><div class="sub">${esc(meta)}</div>${pickAcct}</div>
     <div style="text-align:end"><div style="font-weight:600" class="${t.type === 'income' ? 'inc' : ''}">${money(t.sar)}</div>
@@ -371,8 +505,9 @@ function expenseCard(t) {
   const sugRow = sc ? `<div class="sug"><span>${sg.prev ? 'صنّفته سابقاً:' : 'اقتراح:'} <b>${esc(sc.name)}${sg.s ? ' · ' + esc(sg.s) : ''}</b></span>
     <button class="btn small" data-act="acceptsug" data-id="${t.id}" data-c="${sc.id}" data-s="${esc(sg.s || '')}" data-prev="${sg.prev ? 1 : ''}">${sg.prev ? 'نعم، نفسه' : 'نعم'}</button></div>` : '';
   return `<div class="pend">${cardHead(t)}${sugRow}<div class="chips">
-    ${S.categories.map(c => `<button class="chip" data-act="setcat" data-id="${t.id}" data-c="${c.id}"><i style="background:${esc(c.color)}"></i>${esc(c.name)}${c.subs.length ? '<span class="more">‹</span>' : ''}</button>`).join('')}
+    ${catsFor(t).map(c => `<button class="chip" data-act="setcat" data-id="${t.id}" data-c="${c.id}"><i style="background:${esc(c.color)}"></i>${esc(c.name)}${c.subs.length ? '<span class="more">‹</span>' : ''}</button>`).join('')}
     <button class="chip ghost" data-act="newcat" data-id="${t.id}">+ بند جديد</button>
+    ${t.tripId ? `<button class="chip ghost" data-act="untrip" data-id="${t.id}">ليست من الرحلة</button>` : ''}
     <button class="chip ghost" data-act="ignore" data-id="${t.id}">تجاهل</button></div></div>`;
 }
 function incomeCard(t) {
@@ -410,7 +545,9 @@ function vAdd() {
   } else {
     const t = ui.manualType;
     const now = new Date(); now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
-    const mc = cat(ui.mCat) || S.categories[0];
+    if (ui.mTrip === undefined) ui.mTrip = (tripFor(new Date()) || {}).id || '';
+    const mScopeCats = ui.mTrip ? tripCats() : normalCats();
+    const mc = (cat(ui.mCat) && mScopeCats.includes(cat(ui.mCat)) ? cat(ui.mCat) : null) || mScopeCats[0];
     const defAcct = t === 'atm' ? (S.accounts.find(a => a.id !== 'cash') || S.accounts[0]).id : (ui.mAcct || (t === 'expense' ? 'cash' : S.accounts[0].id));
     h += `<section><div class="card">
       <div class="seg"><button class="${t === 'expense' ? 'on' : ''}" data-act="mtype" data-t="expense">مصروف</button><button class="${t === 'income' ? 'on' : ''}" data-act="mtype" data-t="income">دخل</button><button class="${t === 'atm' ? 'on' : ''}" data-act="mtype" data-t="atm">سحب صراف</button></div>
@@ -424,7 +561,8 @@ function vAdd() {
       h += `<label class="f">${t === 'expense' ? 'الجهة أو الوصف' : 'من'}<input id="mMer" type="text" placeholder="${t === 'expense' ? 'مثال: بقالة، مطعم' : 'مثال: شركة، عميل'}"></label>
       <label class="f">${t === 'expense' ? 'دُفع من' : 'أُضيف إلى'}<select id="mAcct">${acctOptions(defAcct)}</select></label>`;
       if (t === 'expense') {
-        h += `<div class="grid2"><label class="f">البند<select id="mCat">${S.categories.map(c => `<option value="${c.id}" ${c.id === mc.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
+        h += `<label class="f">الوضع<select id="mTrip"><option value="">عادي</option>${(S.trips || []).map(tr => `<option value="${tr.id}" ${ui.mTrip === tr.id ? 'selected' : ''}>${esc(KIND[tr.kind])}: ${esc(tr.name)}</option>`).join('')}</select></label>`;
+        h += `<div class="grid2"><label class="f">البند<select id="mCat">${mScopeCats.map(c => `<option value="${c.id}" ${c.id === mc.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
         <label class="f">التفصيل<select id="mSub" ${mc.subs.length ? '' : 'disabled'}><option value="">${mc.subs.length ? '— بدون —' : 'لا يوجد'}</option>${mc.subs.map(s => `<option>${esc(s)}</option>`).join('')}</select></label></div>`;
       } else {
         h += `<label class="f">مصدر الدخل<select id="mCat">${S.sources.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label>`;
@@ -488,22 +626,24 @@ function bars(k) {
 function vReports() {
   const k = ui.month;
   const { inc, exp } = monthTotals(k);
-  const tx = S.txns.filter(t => counted(t) && mKey(t.date) === k);
-  const byCat = S.categories.map(c => ({ id: c.id, name: c.name, color: c.color, budget: +c.budget || 0, v: tx.filter(t => t.type === 'expense' && t.categoryId === c.id).reduce((a, t) => a + t.sar, 0) }))
+  const tx = S.txns.filter(t => counted(t) && mKey(t.date) === k && !(t.type === 'expense' && t.tripId));
+  const tripSpent = S.txns.filter(t => t.type === 'expense' && t.tripId && !t.ignored && mKey(t.date) === k).reduce((a, t) => a + t.sar, 0);
+  const byCat = normalCats().map(c => ({ id: c.id, name: c.name, color: c.color, budget: +c.budget || 0, v: tx.filter(t => t.type === 'expense' && t.categoryId === c.id).reduce((a, t) => a + t.sar, 0) }))
     .filter(c => c.v > 0 || c.budget > 0).sort((a, b) => b.v - a.v);
   const merch = {};
   for (const t of tx) if (t.type === 'expense') { const n = t.merchant || t.kind; merch[n] = merch[n] || { n, v: 0, c: 0 }; merch[n].v += t.sar; merch[n].c++; }
   const top = Object.values(merch).sort((a, b) => b.v - a.v).slice(0, 5);
   const bySrc = S.sources.map(s => ({ name: s.name, v: tx.filter(t => t.type === 'income' && t.sourceId === s.id).reduce((a, t) => a + t.sar, 0) })).filter(s => s.v > 0).sort((a, b) => b.v - a.v);
   const rate = inc > 0 ? Math.round(((inc - exp) / inc) * 100) : null;
-  const pend = S.txns.filter(t => !t.ignored && !counted(t) && mKey(t.date) === k).length;
+  const pend = S.txns.filter(t => !t.ignored && !counted(t) && !isMove(t) && !t.tripId && mKey(t.date) === k).length;
   let h = `<header class="top"><h1>التقرير</h1><button class="btn small sec" data-act="export">تصدير CSV</button></header>
     <div class="monthnav"><button data-act="month" data-n="-1" aria-label="الشهر السابق">›</button><h2>${esc(mName(k))}</h2><button data-act="month" data-n="1" aria-label="الشهر التالي">‹</button></div>`;
   if (pend) h += `<section><div class="banner"><span>${pend} عملية في هذا الشهر غير مصنفة ولا تدخل في التقرير.</span><button class="btn small" data-act="go" data-v="home">صنّفها</button></div></section>`;
   h += `<section><div class="ledger">
     <div><span class="lbl">الدخل</span><span class="val inc">${money(inc)}</span></div>
     <div><span class="lbl">المصروف</span><span class="val exp">${money(exp)}</span></div>
-    <div><span class="lbl">نسبة الادخار</span><span class="val num">${rate === null ? '—' : rate + '%'}</span></div></div></section>`;
+    <div><span class="lbl">نسبة الادخار</span><span class="val num">${rate === null ? '—' : rate + '%'}</span></div></div>
+    ${tripSpent ? `<div class="hint">مصاريف الرحلات هذا الشهر <span class="num">${fmt(tripSpent)}</span> ر.س لا تدخل هنا، وتجدها في وضع السفر ورحلات العمل.</div>` : ''}</section>`;
   h += `<section><h2>حسب البند</h2><div class="card">`;
   if (!byCat.length) h += `<div class="empty-state">لا مصروفات مصنفة في هذا الشهر.</div>`;
   else {
@@ -532,7 +672,7 @@ function vReports() {
 }
 
 function vSettings() {
-  const rules = Object.keys(S.rules).map(k => [k, ruleOf(k)]).filter(([, r]) => r && cat(r.c));
+  const rules = Object.keys(S.rules).map(k => [k, ruleOf(k)]).filter(([, r]) => r && cat(r.c)).concat(Object.keys(S.tripRules || {}).map(k => [k, ruleOf(k, 'trip')]).filter(([, r]) => r && cat(r.c)));
   let h = `<header class="top"><h1>الإعدادات</h1></header>`;
   h += `<section><div class="sec-head"><h2>الحسابات والرصيد</h2><button class="iconbtn" data-act="acctform">+ حساب</button></div><div class="list">
     ${S.accounts.map(a => `<div class="set-row"><div class="grow"><div>${esc(a.name)}</div><div class="sub">${balanceOf(a) === null ? 'الرصيد غير محدد' : 'الرصيد ' + (hidden() ? '••••' : fmt(balanceOf(a)))}</div></div><button class="iconbtn" data-act="balform" data-id="${a.id}">ضبط الرصيد</button>${a.id !== 'cash' && !S.senders.find(s => s.id === a.id) ? `<button class="iconbtn" data-act="acctdel" data-id="${a.id}">حذف</button>` : ''}</div>`).join('')}</div>
@@ -542,8 +682,10 @@ function vSettings() {
       : '<div class="empty-state">أضف الإيجار والاشتراكات والفواتير الشهرية، فيعرض لك التطبيق المتبقي من رصيدك بعدها.</div>'}</div></section>`;
   h += `<section><h2>قفل التطبيق</h2><div class="list"><div class="set-row"><div class="grow"><div>${S.pin ? 'الرمز السري مفعّل' : 'بدون قفل'}</div><div class="sub">${S.pin ? 'يُطلب عند فتح التطبيق وبعد دقيقة من الخروج منه' : 'رمز من ٤ أرقام يُطلب عند فتح التطبيق'}</div></div>
     ${S.pin ? `<button class="iconbtn" data-act="pinform" data-m="change">تغيير</button><button class="iconbtn" data-act="pinform" data-m="off">إيقاف</button>` : `<button class="iconbtn" data-act="pinform" data-m="on">تفعيل</button>`}</div></div></section>`;
+  const catRow = c => `<div class="set-row"><span class="dot" style="background:${esc(c.color)}">${esc(c.name[0])}</span><div class="grow"><div>${esc(c.name)}</div><div class="sub">${c.subs.length ? esc(c.subs.join('، ')) : 'بدون تفاصيل'}${+c.budget ? ` · ميزانية <span class="num">${fmt(c.budget)}</span>` : ''}</div></div><button class="iconbtn" data-act="catform" data-id="${c.id}">تعديل</button></div>`;
+  h += `<section><div class="sec-head"><h2>بنود السفر ورحلات العمل</h2><button class="iconbtn" data-act="catform" data-scope="trip">+ إضافة</button></div><div class="list">${tripCats().map(catRow).join('')}</div></section>`;
   h += `<section><div class="sec-head"><h2>بنود المصروفات</h2><button class="iconbtn" data-act="catform">+ إضافة</button></div><div class="list">
-    ${S.categories.map(c => `<div class="set-row"><span class="dot" style="background:${esc(c.color)}">${esc(c.name[0])}</span><div class="grow"><div>${esc(c.name)}</div><div class="sub">${c.subs.length ? esc(c.subs.join('، ')) : 'بدون تفاصيل'}${+c.budget ? ` · ميزانية <span class="num">${fmt(c.budget)}</span>` : ''}</div></div><button class="iconbtn" data-act="catform" data-id="${c.id}">تعديل</button></div>`).join('')}</div></section>`;
+    ${normalCats().map(c => `<div class="set-row"><span class="dot" style="background:${esc(c.color)}">${esc(c.name[0])}</span><div class="grow"><div>${esc(c.name)}</div><div class="sub">${c.subs.length ? esc(c.subs.join('، ')) : 'بدون تفاصيل'}${+c.budget ? ` · ميزانية <span class="num">${fmt(c.budget)}</span>` : ''}</div></div><button class="iconbtn" data-act="catform" data-id="${c.id}">تعديل</button></div>`).join('')}</div></section>`;
   h += `<section><div class="sec-head"><h2>مصادر الدخل</h2><button class="iconbtn" data-act="srcform">+ إضافة</button></div><div class="list">
     ${S.sources.map(s => `<div class="set-row"><span class="dot" style="background:var(--income)">${esc(s.name[0])}</span><div class="grow"><div>${esc(s.name)}</div></div><button class="iconbtn" data-act="srcform" data-id="${s.id}">تعديل</button></div>`).join('')}</div></section>`;
   h += `<section><div class="sec-head"><h2>البنوك والمحافظ</h2><button class="iconbtn" data-act="sndform">+ إضافة</button></div><div class="list">
@@ -573,10 +715,10 @@ function vSettings() {
 
 /* ---------- render ---------- */
 function render() {
-  const views = { home: vHome, add: vAdd, history: vHistory, reports: vReports, settings: vSettings };
+  const views = { home: vHome, add: vAdd, history: vHistory, reports: vReports, settings: vSettings, trip: vTrip };
   $('#app').innerHTML = views[ui.view]();
   const pc = pendingExp().length + pendingInc().length;
-  const tab = (v, label, icon, extra = '') => `<button class="${ui.view === v ? 'on' : ''} ${extra}" data-act="go" data-v="${v}" aria-label="${label}">${icon}<span>${label}</span>${v === 'home' && pc ? `<span class="badge num">${pc}</span>` : ''}</button>`;
+  const tab = (v, label, icon, extra = '') => `<button class="${ui.view === v || (v === 'home' && ui.view === 'trip') ? 'on' : ''} ${extra}" data-act="go" data-v="${v}" aria-label="${label}">${icon}<span>${label}</span>${v === 'home' && pc ? `<span class="badge num">${pc}</span>` : ''}</button>`;
   $('#tabs').innerHTML = `<div class="in">${tab('home', 'الرئيسية', ICON.home)}${tab('history', 'السجل', ICON.list)}
     <button class="add ${ui.view === 'add' ? 'on' : ''}" data-act="go" data-v="add" aria-label="إضافة"><span class="plus">${ICON.plus}</span><span>إضافة</span></button>
     ${tab('reports', 'التقرير', ICON.chart)}${tab('settings', 'الإعدادات', ICON.gear)}</div>`;
@@ -614,11 +756,12 @@ function editSheet(id) {
       <div class="btns"><button class="btn" data-act="esave" data-id="${t.id}">حفظ</button><button class="btn sec" data-act="close">إلغاء</button><span style="flex:1"></span><button class="btn danger" data-act="edel" data-id="${t.id}">حذف</button></div>`);
     return;
   }
-  const opts = (t.type === 'expense' ? S.categories : S.sources).map(c => `<option value="${c.id}" ${(t.type === 'expense' ? t.categoryId : t.sourceId) === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+  const opts = (t.type === 'expense' ? catsFor(t) : S.sources).map(c => `<option value="${c.id}" ${(t.type === 'expense' ? t.categoryId : t.sourceId) === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
   const c = cat(t.categoryId);
   sheet(`<h2>${t.type === 'income' ? 'تعديل دخل' : 'تعديل مصروف'}</h2>${head}
     <div class="grid2"><label class="f">${t.type === 'income' ? 'من' : 'الجهة'}<input id="eMer" type="text" value="${esc(t.merchant)}"></label>
     <label class="f">${t.type === 'income' ? 'أُضيف إلى' : 'دُفع من'}<select id="eAcct">${acctOptions(t.bank)}</select></label></div>
+    ${t.type === 'expense' ? `<label class="f">الوضع<select id="eTrip"><option value="">عادي</option>${(S.trips || []).map(tr => `<option value="${tr.id}" ${t.tripId === tr.id ? 'selected' : ''}>${esc(KIND[tr.kind])}: ${esc(tr.name)}</option>`).join('')}</select></label>` : ''}
     <div class="grid2"><label class="f">${t.type === 'income' ? 'مصدر الدخل' : 'البند'}<select id="eCat"><option value="">— غير مصنف —</option>${opts}</select></label>
     ${t.type === 'expense' ? `<label class="f">التفصيل<select id="eSub">${subOptions(c, t.sub)}</select></label>` : ''}</div>
     <label class="f">ملاحظة<input id="eNote" type="text" value="${esc(t.note)}"></label>
@@ -626,15 +769,17 @@ function editSheet(id) {
     ${t.raw ? `<details><summary class="sub">نص الرسالة الأصلية</summary><pre class="raw" dir="auto">${esc(t.raw)}</pre></details>` : ''}
     <div class="btns"><button class="btn" data-act="esave" data-id="${t.id}">حفظ</button><button class="btn sec" data-act="close">إلغاء</button><span style="flex:1"></span><button class="btn danger" data-act="edel" data-id="${t.id}">حذف</button></div>`);
 }
-function catSheet(id, forTxn) {
+function catSheet(id, forTxn, scope) {
   const c = id ? cat(id) : null;
+  const tt = forTxn && S.txns.find(x => x.id === forTxn);
+  const isTrip = c ? c.scope === 'trip' : (scope === 'trip' || !!(tt && tt.tripId));
   const color = c ? c.color : COLORS[S.categories.length % COLORS.length];
   sheet(`<h2>${c ? 'تعديل البند' : 'بند جديد'}</h2>
     <label class="f">الاسم<input id="cName" type="text" value="${esc(c ? c.name : '')}" placeholder="مثال: صحة، فواتير، ترفيه"></label>
     <label class="f">التفاصيل (اختيارات داخل البند، افصل بينها بفاصلة)<input id="cSubs" type="text" value="${esc(c ? c.subs.join('، ') : '')}" placeholder="مثال: حلى، كوفي، بساكيت"></label>
-    <label class="f">ميزانية شهرية (اختياري)<input id="cBud" type="number" inputmode="decimal" value="${c && +c.budget ? c.budget : ''}" placeholder="0"></label>
+    ${isTrip ? '' : `<label class="f">ميزانية شهرية (اختياري)<input id="cBud" type="number" inputmode="decimal" value="${c && +c.budget ? c.budget : ''}" placeholder="0"></label>`}
     <div class="f">اللون<div class="chips" id="cColors">${COLORS.map(x => `<button class="chip ${x === color ? 'on' : ''}" data-act="pickcolor" data-col="${x}" aria-label="لون"><i style="background:${x};width:16px;height:16px"></i></button>`).join('')}</div></div>
-    <div class="btns"><button class="btn" data-act="csave" data-id="${id || ''}" data-t="${forTxn || ''}">حفظ</button><button class="btn sec" data-act="close">إلغاء</button><span style="flex:1"></span>
+    <div class="btns"><button class="btn" data-act="csave" data-id="${id || ''}" data-t="${forTxn || ''}" data-scope="${isTrip ? 'trip' : ''}">حفظ</button><button class="btn sec" data-act="close">إلغاء</button><span style="flex:1"></span>
     ${c && S.categories.length > 1 ? `<button class="btn danger" data-act="cdel" data-id="${id}">حذف</button>` : ''}</div>`, sc => { sc.dataset.color = color; });
 }
 function srcSheet(id, forTxn) {
@@ -650,7 +795,7 @@ function fixedSheet(id) {
     <label class="f">الاسم<input id="fName" type="text" value="${esc(f ? f.name : '')}" placeholder="مثال: الإيجار، اشتراك نتفلكس"></label>
     <div class="grid2"><label class="f">المبلغ (ر.س)<input id="fAmt" type="number" inputmode="decimal" step="0.01" value="${f ? f.amount : ''}"></label>
     <label class="f">يوم الدفع من الشهر<input id="fDay" type="number" inputmode="numeric" min="1" max="31" value="${f ? f.day : ''}" placeholder="1 – 31"></label></div>
-    <label class="f">البند<select id="fCat"><option value="">— بدون —</option>${S.categories.map(c => `<option value="${c.id}" ${f && f.categoryId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
+    <label class="f">البند<select id="fCat"><option value="">— بدون —</option>${normalCats().map(c => `<option value="${c.id}" ${f && f.categoryId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
     <label class="f">كلمة من اسم الجهة في رسالة البنك (اختياري)<input id="fMatch" type="text" dir="auto" value="${esc(f ? f.match || '' : '')}" placeholder="مثال: NETFLIX"></label>
     <div class="hint">تُعلَّم «مدفوعة» تلقائياً إذا وصلت رسالة فيها هذه الكلمة، أو مصروف بنفس البند وبمبلغ قريب في نفس الشهر.</div>
     <div class="btns"><button class="btn" data-act="fixedsave" data-id="${id || ''}">حفظ</button><button class="btn sec" data-act="close">إلغاء</button><span style="flex:1"></span>
@@ -734,7 +879,7 @@ function assignCategory(t, cid, sub = null) {
   t.categoryId = cid; t.sub = sub || null; t.ignored = false;
   delete ui.subPick[t.id];
   const k = Parser.merchantKey(t.merchant);
-  if (k) S.rules[k] = { c: cid, s: t.sub };
+  if (k) (t.tripId ? S.tripRules : S.rules)[k] = { c: cid, s: t.sub };
   save(); render();
   toast(`صُنّفت كـ${cat(cid).name + (t.sub ? ' · ' + t.sub : '')}`);
 }
@@ -744,7 +889,7 @@ function assignSource(t, sid) {
   if (k) S.srcRules[k] = sid;
   save(); render(); toast(`سُجّل الدخل كـ${src(sid).name}`);
 }
-function leaveDemo() { if (S.demo) { S.txns = []; S.rules = {}; S.srcRules = {}; S.demo = false; S.accounts.forEach(a => { a.opening = null; a.asOf = null; }); } }
+function leaveDemo() { if (S.demo) { S.txns = []; S.rules = {}; S.srcRules = {}; S.tripRules = {}; S.trips = []; S.demo = false; S.accounts.forEach(a => { a.opening = null; a.asOf = null; }); } }
 function addParsed(list) {
   if (list.some(p => p.ok)) leaveDemo();
   let n = 0;
@@ -759,6 +904,7 @@ function addParsed(list) {
         && (t.type === 'income' ? o.to === t.bank : o.bank === t.bank));
       if (done) { done.hash2 = p.hash; have.add(p.hash); continue; }
     }
+    if (t.type === 'expense') { const tr = tripFor(t.date); if (tr) t.tripId = tr.id; }
     if (t.type === 'atm') { if (!acct(t.to)) t.to = S.accounts[S.accounts.length - 1].id; }
     else if (t.transferLike) { /* ask first */ }
     /* categories and income sources are chosen by you; the card shows your previous choice */
@@ -778,10 +924,10 @@ function runParse(text) {
   });
 }
 function csv() {
-  const head = ['التاريخ', 'النوع', 'المبلغ (ر.س)', 'العملة الأصلية', 'المبلغ الأصلي', 'الجهة', 'نوع العملية', 'البند/المصدر', 'التفصيل', 'الحساب', 'إلى حساب', 'مستبعد', 'ملاحظة'];
+  const head = ['التاريخ', 'النوع', 'المبلغ (ر.س)', 'العملة الأصلية', 'المبلغ الأصلي', 'الجهة', 'نوع العملية', 'البند/المصدر', 'التفصيل', 'الحساب', 'إلى حساب', 'الرحلة', 'مستبعد', 'ملاحظة'];
   const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const rows = S.txns.slice().sort(byDate).map(t => [new Date(t.date).toISOString().slice(0, 16).replace('T', ' '), t.type === 'income' ? 'دخل' : t.type === 'atm' ? 'سحب صراف' : t.type === 'transfer' ? 'تحويل بين حساباتك' : 'مصروف', t.sar.toFixed(2), t.currency, t.amount, t.merchant, t.kind,
-    t.type === 'income' ? (src(t.sourceId) || {}).name : (cat(t.categoryId) || {}).name, t.sub || '', bankName(t.bank), t.to ? bankName(t.to) : '', t.ignored ? 'نعم' : '', t.note].map(q).join(','));
+    t.type === 'income' ? (src(t.sourceId) || {}).name : (cat(t.categoryId) || {}).name, t.sub || '', bankName(t.bank), t.to ? bankName(t.to) : '', (trip(t.tripId) || {}).name || '', t.ignored ? 'نعم' : '', t.note].map(q).join(','));
   return '﻿' + [head.map(q).join(','), ...rows].join('\n');
 }
 async function shareOrDownload(name, text, type) {
@@ -815,6 +961,40 @@ document.addEventListener('click', async e => {
   const a = b.dataset.act, id = b.dataset.id, t = id ? S.txns.find(x => x.id === id) : null;
   switch (a) {
     case 'go': go(b.dataset.v); break;
+    case 'mode': ui.mode = b.dataset.m; if (ui.view !== 'home') go('home'); else render(); break;
+    case 'opentrip': ui.tripId = id; go('trip'); break;
+    case 'tripform': tripSheet(id, b.dataset.k); break;
+    case 'tripsave': {
+      const name = $('#trName').value.trim(), kind = $('#trKind').value, start = $('#trStart').value, end = $('#trEnd').value || null;
+      if (!name) { toast('اكتب اسم الرحلة'); $('#trName').focus(); break; }
+      if (!start) { toast('اختر تاريخ البداية'); break; }
+      if (end && end < start) { toast('تاريخ النهاية قبل البداية'); break; }
+      const clash = (S.trips || []).find(x => x.id !== id && !x.manual && start <= (x.end || '9999') && (end || '9999') >= x.start);
+      if (clash) { toast(`تتداخل مع «${clash.name}»`); break; }
+      leaveDemo();
+      let tr = id ? trip(id) : null;
+      if (tr) Object.assign(tr, { name, kind, start, end });
+      else { tr = { id: 'tr' + uid(), name, kind, start, end }; S.trips.push(tr); }
+      let n = 0;
+      if (!tr.manual) {
+        // uncategorized normal expenses inside the dates join the trip; trip expenses now outside the dates (and still uncategorized) go back to normal
+        for (const x of S.txns) {
+          if (x.type !== 'expense') continue;
+          if (!x.tripId && !x.categoryId && !x.ignored && inTrip(tr, x.date)) { x.tripId = tr.id; n++; }
+          else if (x.tripId === tr.id && !x.categoryId && !inTrip(tr, x.date)) x.tripId = null;
+        }
+      }
+      ui.mode = kind; save(); closeSheet(); if (ui.view !== 'trip') go('home'); else render();
+      toast(n ? `حُفظت الرحلة ونُقلت لها ${n} عملية غير مصنفة` : 'حُفظت الرحلة'); break;
+    }
+    case 'tripdel': {
+      if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'تأكيد: عملياتها ترجع للوضع العادي بدون بند'; break; }
+      const tr = trip(id); if (!tr) break;
+      S.txns.forEach(x => { if (x.tripId === id) { x.tripId = null; x.categoryId = null; x.sub = null; } });
+      S.trips = S.trips.filter(x => x.id !== id);
+      ui.mode = tr.kind; save(); closeSheet(); go('home'); toast('حُذفت الرحلة'); break;
+    }
+    case 'untrip': if (t) { t.tripId = null; t.categoryId = null; t.sub = null; save(); render(); toast('رجعت للوضع العادي'); } break;
     case 'pinkey': pinKey(b.dataset.k); break;
     case 'pinforgot': {
       const box = $('#lock .lock-in');
@@ -944,9 +1124,9 @@ document.addEventListener('click', async e => {
       const tx = toTxn({ type: mt === 'atm' ? 'expense' : mt, amount: amt, currency: 'SAR', sar: amt, merchant: mt === 'atm' ? '' : $('#mMer').value.trim(), kind: mt === 'atm' ? 'سحب نقدي' : mt === 'income' ? 'دخل يدوي' : 'مصروف يدوي', date: d.toISOString(), bank: $('#mAcct').value, raw: '', hash: 'm' + uid() });
       tx.note = $('#mNote').value.trim();
       if (mt === 'atm') { tx.to = $('#mTo').value; if (tx.to === tx.bank) { toast('اختر حسابين مختلفين'); break; } }
-      else if (mt === 'expense') { tx.categoryId = $('#mCat').value; tx.sub = $('#mSub').value || null; }
+      else if (mt === 'expense') { tx.tripId = ($('#mTrip') && $('#mTrip').value) || null; tx.categoryId = $('#mCat').value; tx.sub = $('#mSub').value || null; }
       else tx.sourceId = $('#mCat').value;
-      leaveDemo(); S.txns.push(tx); save(); go('home'); toast('حُفظت العملية'); break;
+      leaveDemo(); S.txns.push(tx); ui.mTrip = undefined; save(); if (tx.tripId) ui.mode = (trip(tx.tripId) || {}).kind || ui.mode; go('home'); toast('حُفظت العملية'); break;
     }
     case 'filter': ui.filter = b.dataset.f; render(); break;
     case 'edit': editSheet(id); break;
@@ -962,9 +1142,11 @@ document.addEventListener('click', async e => {
       const c = $('#eCat').value || null;
       if (t.type === 'expense') {
         const sub = ($('#eSub') && $('#eSub').value) || null;
-        const ch = c && (c !== t.categoryId || sub !== t.sub);
-        t.categoryId = c; t.sub = c && cat(c).subs.includes(sub) ? sub : null;
-        if (ch) { const k = Parser.merchantKey(t.merchant); if (k) S.rules[k] = { c, s: t.sub }; }
+        t.tripId = ($('#eTrip') && $('#eTrip').value) || null;
+        const ok = c && cat(c) && (cat(c).scope === 'trip') === !!t.tripId;
+        const ch = ok && (c !== t.categoryId || sub !== t.sub);
+        t.categoryId = ok ? c : null; t.sub = ok && cat(c).subs.includes(sub) ? sub : null;
+        if (ch) { const k = Parser.merchantKey(t.merchant); if (k) (t.tripId ? S.tripRules : S.rules)[k] = { c, s: t.sub }; }
       }
       else t.sourceId = c;
       save(); closeSheet(); render(); toast('حُفظت التعديلات'); break;
@@ -976,14 +1158,15 @@ document.addEventListener('click', async e => {
     }
     case 'month': ui.month = shiftM(ui.month, +b.dataset.n); render(); break;
     case 'export': { const ok = await shareOrDownload(`masarifi-${mKey(new Date())}.csv`, csv(), 'text/csv'); if (!ok) copyText(csv(), 'نُسخ ملف CSV'); break; }
-    case 'catform': catSheet(id); break;
+    case 'catform': catSheet(id, null, b.dataset.scope); break;
     case 'pickcolor': { const sc = $('#scrim'); sc.dataset.color = b.dataset.col; sc.querySelectorAll('#cColors .chip').forEach(x => x.classList.toggle('on', x === b)); break; }
     case 'csave': {
       const name = $('#cName').value.trim(); if (!name) { toast('اكتب اسم البند'); break; }
-      const color = $('#scrim').dataset.color, budget = parseFloat($('#cBud').value) || 0;
+      const color = $('#scrim').dataset.color, budget = ($('#cBud') && parseFloat($('#cBud').value)) || 0;
       const subs = [...new Set($('#cSubs').value.split(/[,،]/).map(x => x.trim()).filter(Boolean))];
       let c = id ? cat(id) : null;
       if (c) { Object.assign(c, { name, color, budget, subs }); S.txns.forEach(x => { if (x.categoryId === c.id && x.sub && !subs.includes(x.sub)) x.sub = null; }); }
+      else if (b.dataset.scope === 'trip') { c = { id: 'c' + uid(), name, color, budget: 0, subs, scope: 'trip' }; const oi = S.categories.findIndex(x => x.id === 't_other'); S.categories.splice(oi < 0 ? S.categories.length : oi, 0, c); }
       else { c = { id: 'c' + uid(), name, color, budget, subs }; S.categories.splice(Math.max(S.categories.findIndex(x => x.id === 'other'), 0) || S.categories.length, 0, c); }
       save(); closeSheet();
       const tt = b.dataset.t && S.txns.find(x => x.id === b.dataset.t);
@@ -995,6 +1178,7 @@ document.addEventListener('click', async e => {
       S.categories = S.categories.filter(c => c.id !== id);
       S.txns.forEach(x => { if (x.categoryId === id) { x.categoryId = null; x.sub = null; } });
       for (const k in S.rules) { const r = ruleOf(k); if (r && r.c === id) delete S.rules[k]; }
+      for (const k in S.tripRules) { const r = ruleOf(k, 'trip'); if (r && r.c === id) delete S.tripRules[k]; }
       save(); closeSheet(); render(); break;
     }
     case 'srcform': srcSheet(id); break;
@@ -1086,6 +1270,17 @@ document.addEventListener('change', e => {
   }
   if (e.target.id === 'mCat' && ui.manualType === 'expense') { ui.mCat = e.target.value; const el = $('#mSub'); const c = cat(e.target.value); el.innerHTML = subOptions(c, null); el.disabled = !(c && c.subs.length); }
   if (e.target.id === 'mAcct') ui.mAcct = e.target.value;
+  if (e.target.id === 'mTrip') {
+    ui.mTrip = e.target.value; const cs = catsFor({ tripId: ui.mTrip || null }); ui.mCat = cs[0] && cs[0].id;
+    $('#mCat').innerHTML = cs.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+    const el = $('#mSub'); el.innerHTML = subOptions(cs[0], null); el.disabled = !(cs[0] && cs[0].subs.length); return;
+  }
+  if (e.target.id === 'eTrip') {
+    const tt = { tripId: e.target.value || null };
+    $('#eCat').innerHTML = `<option value="">— غير مصنف —</option>` + catsFor(tt).map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+    if ($('#eSub')) $('#eSub').innerHTML = subOptions(null, null);
+    return;
+  }
   if (e.target.id === 'eCat' && $('#eSub')) { const c = cat(e.target.value); $('#eSub').innerHTML = subOptions(c, null); }
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
