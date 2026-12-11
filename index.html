@@ -305,6 +305,19 @@ input[type=file]::file-selector-button { border: 0; border-radius: 99px; backgro
 .tripnow .tn-total { font-family: var(--f-num); font-weight: 600; font-size: 20px; white-space: nowrap; }
 button.row { width: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: start; }
 .iconbtn.back { padding-inline: 0; margin-bottom: 2px; color: var(--tint); background: none; }
+
+/* ---- V2.2 ---- */
+.sug.multi { display: grid; gap: 8px; align-items: start; }
+.sug.multi .chips { margin: 0; }
+.sugchip { background: var(--card); }
+.chip.tog.on { background: var(--tint); color: var(--tint-ink); border-color: transparent; }
+.chip.tog.on::before { content: '✓ '; }
+.newsub { display: inline-flex; gap: 6px; align-items: center; }
+.newsub input { width: 130px; min-height: 36px; }
+.pend .btns { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
+label.f.scope { margin-bottom: 8px; }
+button.row.lp { transform: scale(.97); background: var(--fill); }
+.row, button.row { -webkit-touch-callout: none; user-select: none; }
 </style>
 </head><body>
 <div class="navbar" id="navbar" dir="rtl" aria-hidden="true"><div class="in" id="navTitle"></div></div>
